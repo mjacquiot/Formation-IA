@@ -183,8 +183,31 @@ TrainingApp.prototype.bindStagiaireLoginEvents = function() {
 TrainingApp.prototype.setupFormateurMode = async function() {
         console.log("Formateur connecté avec succès ! Session active :", this.sessionId);
         
-        // S'assurer que la session existe dans la table Supabase
+        // Restaurer l'état de dépôt HTML si la session existe déjà (ex. F5 du formateur)
         if (this.supabase) {
+            try {
+                const { data: existingSession } = await this.supabase
+                    .from('sessions')
+                    .select('state')
+                    .eq('id', this.sessionId)
+                    .maybeSingle();
+                const st = existingSession && existingSession.state;
+                if (st && typeof st === 'object' && !st.closed) {
+                    this.htmlDropOpen = !!st.htmlDropOpen;
+                    this.htmlDropRound = Number(st.htmlDropRound) || 0;
+                }
+            } catch (e) {}
+
+            // Option A : purger automatiquement les dépôts HTML, votes, présences et anciennes sessions
+            if (typeof this.purgeOtherSessionsHtmlSubmissions === 'function') {
+                await this.purgeOtherSessionsHtmlSubmissions();
+            }
+            try {
+                await this.supabase.from('votes').delete().neq('session_id', this.sessionId);
+                await this.supabase.from('presences').delete().neq('session_id', this.sessionId);
+                await this.supabase.from('sessions').delete().neq('id', this.sessionId);
+            } catch (e) {}
+
             await this.persistSessionState({
                 themeId: 'home',
                 slideIndex: 0,
@@ -261,6 +284,11 @@ TrainingApp.prototype.setupFormateurMode = async function() {
         this.bindHtmlProjectorEvents();
         this.initHtmlProjectorChannel();
 
+        // Activer le dépôt de fichiers index.html des stagiaires
+        if (typeof this.initHtmlDropFeature === 'function') {
+            this.initHtmlDropFeature();
+        }
+
         // Afficher le tableau de bord formateur d'accueil
         const formateurDashboard = document.getElementById('formateur-dashboard-container');
         if (formateurDashboard) {
@@ -271,24 +299,43 @@ TrainingApp.prototype.setupFormateurMode = async function() {
         const btnHomeReset = document.getElementById('btn-home-reset-session');
         if (btnHomeReset) {
             btnHomeReset.onclick = async () => {
-                if (confirm("Êtes-vous sûr de vouloir réinitialiser la session ? Cela déconnectera tous les stagiaires et supprimera tous les votes de la session courante.")) {
+                if (confirm("Êtes-vous sûr de vouloir tout réinitialiser ? Cela déconnectera tous les stagiaires et purgera intégralement les votes, présences, dépôts HTML et anciennes sessions.")) {
                     this.activePoll = null;
                     this.activeExercise = null;
                     this.revealState = 'hidden';
                     this.currentZoomedPrenom = null;
                     this.currentZoomedOption = null;
                     this.activeProjectedHtml = null;
+                    this.projectedConsigne = null;
+                    this.projectedStagiaire = null;
+                    this.activeProjectionSlot = null;
+                    this.localDisplayedSlot = null;
+                    this.projectionHiddenLocally = false;
+                    this.htmlDropOpen = false;
+                    this.htmlDropRound = 0;
+                    this.htmlSubmissions = [];
                     this.sessionState.show_results = false;
+                    this.closeProjectedHtml();
+                    if (typeof this.updateProjectionControlsUI === 'function') {
+                        this.updateProjectionControlsUI();
+                    }
                     if (this.supabase) {
-                        // Supprimer tous les votes pour cette session
-                        await this.supabase.from('votes').delete().eq('session_id', this.sessionId);
-                        // Supprimer toutes les présences pour cette session
-                        await this.supabase.from('presences').delete().eq('session_id', this.sessionId);
-                        // Réinitialiser la session en base de données
+                        // Purger intégralement votes, présences, dépôts HTML et anciennes sessions
+                        await this.supabase.from('votes').delete().not('id', 'is', null);
+                        await this.supabase.from('presences').delete().not('id', 'is', null);
+                        await this.supabase.from('html_submissions').delete().not('id', 'is', null);
+                        await this.supabase.from('sessions').delete().neq('id', this.sessionId);
+                        // Réinitialiser la session courante en base de données
                         await this.persistSessionState();
                     }
                     const panel = document.getElementById('interactivity-panel');
                     if (panel) panel.classList.remove('open');
+                    if (typeof this.updateHtmlDropFloatingUI === 'function') {
+                        this.updateHtmlDropFloatingUI();
+                    }
+                    if (typeof this.renderFormateurDropModal === 'function') {
+                        this.renderFormateurDropModal();
+                    }
                     this.refreshFormateurPanel();
                     this.refreshPresenceList();
                 }
@@ -365,6 +412,11 @@ TrainingApp.prototype.setupStagiaireMode = function() {
         // Écouter les projections index.html en direct
         this.bindHtmlProjectorEvents();
         this.initHtmlProjectorChannel();
+
+        // Initialiser le bouton et la modale de dépôt index.html stagiaire
+        if (typeof this.initHtmlDropFeature === 'function') {
+            this.initHtmlDropFeature();
+        }
     }
 
 TrainingApp.prototype.setupPublicMode = function() {
@@ -413,7 +465,22 @@ TrainingApp.prototype.buildSessionStateObject = function(overrides = {}) {
             exerciseId: this.activeExercise ? this.activeExercise.id : null,
             zoomPrenom: this.currentZoomedPrenom || null,
             zoomOption: this.currentZoomedOption || null,
-            projectedHtml: this.activeProjectedHtml || null
+            projectedHtml: null,
+            htmlDropOpen: !!this.htmlDropOpen,
+            htmlDropRound: this.htmlDropRound || 0,
+            projectedConsigneMeta: this.projectedConsigne
+                ? { updatedAt: this.projectedConsigne.updatedAt, label: this.projectedConsigne.label || 'Consigne' }
+                : null,
+            projectedStagiaireMeta: this.projectedStagiaire
+                ? {
+                    submissionId: this.projectedStagiaire.submissionId || null,
+                    prenom: this.projectedStagiaire.prenom,
+                    filename: this.projectedStagiaire.filename || 'index.html',
+                    updatedAt: this.projectedStagiaire.updatedAt
+                }
+                : null,
+            activeProjectionSlot: this.activeProjectionSlot || null,
+            projectionSeq: this.projectionSeq || 0
         };
 
         return Object.assign(base, overrides);
@@ -610,17 +677,15 @@ TrainingApp.prototype.syncToPresenterState = function(data) {
             }
         }
 
-        // Synchronisation de la projection index.html
+        // Synchronisation du dépôt HTML stagiaires & projection double-slot
         if (jsonState) {
-            if (jsonState.projectedHtml) {
-                if (this.role === 'stagiaire') {
-                    this.displayProjectedHtml(jsonState.projectedHtml, false);
-                }
-            } else {
-                const overlay = document.getElementById('html-projector-fullscreen-overlay');
-                if (overlay && overlay.style.display === 'flex' && this.role === 'stagiaire') {
-                    this.closeProjectedHtml();
-                }
+            this.htmlDropOpen = !!jsonState.htmlDropOpen;
+            this.htmlDropRound = Number(jsonState.htmlDropRound) || 0;
+            if (typeof this.updateHtmlDropFloatingUI === 'function') {
+                this.updateHtmlDropFloatingUI();
+            }
+            if (typeof this.syncProjectionSlotsFromState === 'function') {
+                this.syncProjectionSlotsFromState(jsonState);
             }
         } else if (data.active_poll_id === 'html-projector-active') {
             if (this.role === 'stagiaire') {
@@ -632,7 +697,10 @@ TrainingApp.prototype.syncToPresenterState = function(data) {
                     .maybeSingle()
                     .then(({ data: vote }) => {
                         if (vote && vote.reponse) {
-                            this.displayProjectedHtml(vote.reponse, false);
+                            this.projectedConsigne = { html: vote.reponse, updatedAt: Date.now(), label: 'Consigne' };
+                            this.localDisplayedSlot = 'consigne';
+                            this.projectionHiddenLocally = false;
+                            this.displayProjectedSlot('consigne');
                         }
                     });
             }
@@ -969,6 +1037,13 @@ TrainingApp.prototype.closeFormateurSession = async function() {
     if (!this.supabase || this.role !== 'formateur') return;
     if (confirm(`Êtes-vous sûr de vouloir clôturer la session de formation N° ${this.sessionId} ? Tous les stagiaires connectés seront basculés en mode public autonome.`)) {
         try {
+            this.htmlDropOpen = false;
+            this.htmlDropRound = 0;
+            this.projectedConsigne = null;
+            this.projectedStagiaire = null;
+            this.activeProjectionSlot = null;
+            this.localDisplayedSlot = null;
+
             await this.persistSessionState({
                 themeId: 'home',
                 slideIndex: 0,
@@ -979,12 +1054,19 @@ TrainingApp.prototype.closeFormateurSession = async function() {
                 exerciseId: null,
                 zoomPrenom: null,
                 zoomOption: null,
-                projectedHtml: null
+                projectedHtml: null,
+                htmlDropOpen: false,
+                htmlDropRound: 0,
+                projectedConsigneMeta: null,
+                projectedStagiaireMeta: null,
+                activeProjectionSlot: null
             });
-            
+
             await this.supabase.from('presences').delete().eq('session_id', this.sessionId);
+            await this.supabase.from('votes').delete().eq('session_id', this.sessionId);
+            await this.supabase.from('html_submissions').delete().eq('session_id', this.sessionId);
         } catch (e) {}
-        
+
         localStorage.removeItem('active_formateur_session_id');
         alert(`La session N° ${this.sessionId} a été clôturée avec succès.`);
         window.location.href = window.location.pathname + '?role=formateur';
@@ -992,7 +1074,7 @@ TrainingApp.prototype.closeFormateurSession = async function() {
 };
 
 // ==========================================
-// PROJECTION INTERACTIVE INDEX.HTML (SUPABASE REALTIME)
+// PROJECTION INTERACTIVE DOUBLE-SLOT INDEX.HTML (CONSIGNE & RÉPONSE STAGIAIRE)
 // ==========================================
 
 TrainingApp.prototype.openHtmlProjectorModal = function() {
@@ -1005,8 +1087,8 @@ TrainingApp.prototype.openHtmlProjectorModal = function() {
                 const saved = localStorage.getItem('saved_formateur_projected_html');
                 if (saved) {
                     input.value = saved;
-                } else if (this.activeProjectedHtml) {
-                    input.value = this.activeProjectedHtml;
+                } else if (this.projectedConsigne && this.projectedConsigne.html) {
+                    input.value = this.projectedConsigne.html;
                 }
             }
             setTimeout(() => input.focus(), 100);
@@ -1030,29 +1112,36 @@ TrainingApp.prototype.startHtmlProjection = async function(customCode) {
         return;
     }
 
+    const now = Date.now();
+    this.projectedConsigne = { html: code, updatedAt: now, label: 'Consigne' };
     this.activeProjectedHtml = code;
+    this.projectionSeq = now;
+    this.lastSeenProjectionSeq = now;
+    this.activeProjectionSlot = 'consigne';
+    this.localDisplayedSlot = 'consigne';
+    this.projectionHiddenLocally = false;
+
     try {
         localStorage.setItem('saved_formateur_projected_html', code);
-    } catch(e) {}
+    } catch (e) {}
     this.closeHtmlProjectorModal();
 
     // 1. Afficher immédiatement sur l'écran local du formateur
-    this.displayProjectedHtml(code, true);
+    this.displayProjectedSlot('consigne');
 
-    // 2. Persister dans la BDD Supabase (sessions.state prioritaire, fallback votes si colonne state absente)
+    // 2. Persister le HTML sous votes(__HOST__) + métadonnées dans sessions.state
     if (this.supabase && this.role === 'formateur' && this.sessionId) {
         try {
+            await this.supabase.from('votes').upsert({
+                session_id: this.sessionId,
+                poll_id: 'projector_consigne_html',
+                prenom: '__HOST__',
+                reponse: code
+            }, { onConflict: 'session_id,poll_id,prenom' });
+
             await this.persistSessionState();
-            if (!this.supportsJsonState) {
-                await this.supabase.from('votes').upsert({
-                    session_id: this.sessionId,
-                    poll_id: 'projector_index_html',
-                    prenom: '__HOST__',
-                    reponse: code
-                }, { onConflict: 'session_id,poll_id,prenom' });
-            }
-        } catch(e) {
-            console.warn("Erreur mise à jour Supabase pour index.html:", e);
+        } catch (e) {
+            console.warn("Erreur mise à jour Supabase pour Consigne index.html:", e);
         }
     }
 
@@ -1061,62 +1150,355 @@ TrainingApp.prototype.startHtmlProjection = async function(customCode) {
         try {
             await this.htmlProjectorChannel.send({
                 type: 'broadcast',
-                event: 'project_html',
-                payload: { html: code }
+                event: 'project_slot',
+                payload: {
+                    slot: 'consigne',
+                    html: code,
+                    label: 'Consigne',
+                    updatedAt: now,
+                    seq: now
+                }
             });
-        } catch(e) {
-            console.warn("Échec d'envoi broadcast project_html:", e);
+        } catch (e) {
+            console.warn("Échec d'envoi broadcast project_slot (consigne):", e);
         }
     }
 };
 
-TrainingApp.prototype.displayProjectedHtml = function(code, isFormateur) {
+TrainingApp.prototype.projectStagiaireHtml = async function(submission) {
+    if (!submission || !submission.html_content) return;
+
+    const now = Date.now();
+    this.projectedStagiaire = {
+        html: submission.html_content,
+        prenom: submission.prenom || 'Stagiaire',
+        filename: submission.filename || 'index.html',
+        submissionId: submission.id || null,
+        updatedAt: now
+    };
+    this.projectionSeq = now;
+    this.lastSeenProjectionSeq = now;
+    this.activeProjectionSlot = 'stagiaire';
+    this.localDisplayedSlot = 'stagiaire';
+    this.projectionHiddenLocally = false;
+
+    if (typeof this.closeFormateurDropModal === 'function') {
+        this.closeFormateurDropModal();
+    }
+
+    // 1. Afficher immédiatement sur l'écran du formateur par-dessus tout
+    this.displayProjectedSlot('stagiaire');
+
+    // 2. Persister sous votes(__HOST__) + métadonnées dans sessions.state
+    if (this.supabase && this.role === 'formateur' && this.sessionId) {
+        try {
+            await this.supabase.from('votes').upsert({
+                session_id: this.sessionId,
+                poll_id: 'projector_stagiaire_html',
+                prenom: '__HOST__',
+                reponse: submission.html_content
+            }, { onConflict: 'session_id,poll_id,prenom' });
+
+            await this.persistSessionState();
+        } catch (e) {
+            console.warn("Erreur mise à jour Supabase pour Réponse stagiaire index.html:", e);
+        }
+    }
+
+    // 3. Diffuser en temps réel aux stagiaires
+    if (this.htmlProjectorChannel) {
+        try {
+            await this.htmlProjectorChannel.send({
+                type: 'broadcast',
+                event: 'project_slot',
+                payload: {
+                    slot: 'stagiaire',
+                    html: submission.html_content,
+                    prenom: this.projectedStagiaire.prenom,
+                    filename: this.projectedStagiaire.filename,
+                    submissionId: this.projectedStagiaire.submissionId,
+                    updatedAt: now,
+                    seq: now
+                }
+            });
+        } catch (e) {
+            console.warn("Échec d'envoi broadcast project_slot (stagiaire):", e);
+        }
+    }
+};
+
+TrainingApp.prototype.displayProjectedSlot = function(slot) {
+    const targetSlot = slot || this.localDisplayedSlot || this.activeProjectionSlot;
+    const data = targetSlot === 'stagiaire' ? this.projectedStagiaire : this.projectedConsigne;
+    if (!data || !data.html) return;
+
+    this.localDisplayedSlot = targetSlot;
+    this.projectionHiddenLocally = false;
+
     const overlay = document.getElementById('html-projector-fullscreen-overlay');
     const iframe = document.getElementById('html-projector-iframe');
-    const btnStop = document.getElementById('btn-stop-projection');
-    const notice = document.getElementById('stagiaire-projector-notice');
-
     if (!overlay || !iframe) return;
 
     overlay.style.display = 'flex';
-    iframe.srcdoc = code;
+    iframe.srcdoc = data.html;
 
-    const isHost = (this.role === 'formateur' || isFormateur);
-    if (btnStop) {
-        btnStop.style.display = isHost ? 'block' : 'none';
+    this.updateProjectionControlsUI();
+};
+
+TrainingApp.prototype.displayProjectedHtml = function(code, isFormateur) {
+    if (!code) return;
+    this.projectedConsigne = { html: code, updatedAt: Date.now(), label: 'Consigne' };
+    this.displayProjectedSlot('consigne');
+};
+
+TrainingApp.prototype.switchProjectionSlot = function(slot) {
+    const target = slot === 'stagiaire' ? this.projectedStagiaire : this.projectedConsigne;
+    if (!target || !target.html) return;
+    this.displayProjectedSlot(slot);
+};
+
+TrainingApp.prototype.hideProjectionLocally = function() {
+    this.projectionHiddenLocally = true;
+    this.closeProjectedHtml();
+    this.updateProjectionControlsUI();
+};
+
+TrainingApp.prototype.updateProjectionControlsUI = function() {
+    const overlay = document.getElementById('html-projector-fullscreen-overlay');
+    const isOpen = !!(overlay && overlay.style.display === 'flex');
+
+    const hasConsigne = !!(this.projectedConsigne && this.projectedConsigne.html);
+    const hasStagiaire = !!(this.projectedStagiaire && this.projectedStagiaire.html);
+
+    const slotTabs = document.getElementById('projector-slot-tabs');
+    const tabConsigne = document.getElementById('btn-switch-slot-consigne');
+    const tabStagiaire = document.getElementById('btn-switch-slot-stagiaire');
+    const activeTitle = document.getElementById('projector-active-title');
+
+    if (slotTabs) {
+        slotTabs.style.display = (hasConsigne || hasStagiaire) ? 'flex' : 'none';
     }
-    if (notice) {
-        notice.style.display = isHost ? 'none' : 'block';
+    if (tabConsigne) {
+        tabConsigne.style.display = hasConsigne ? 'inline-flex' : 'none';
+        tabConsigne.classList.toggle('active', this.localDisplayedSlot === 'consigne');
+    }
+    if (tabStagiaire) {
+        tabStagiaire.style.display = hasStagiaire ? 'inline-flex' : 'none';
+        tabStagiaire.classList.toggle('active', this.localDisplayedSlot === 'stagiaire');
+        const stagName = (this.projectedStagiaire && this.projectedStagiaire.prenom) ? ` (${this.projectedStagiaire.prenom})` : '';
+        tabStagiaire.innerText = `👤 Réponse${stagName}`;
+    }
+    if (activeTitle) {
+        if (this.localDisplayedSlot === 'stagiaire' && this.projectedStagiaire) {
+            activeTitle.innerHTML = `Réponse de <strong>${this.escapeHtml(this.projectedStagiaire.prenom)}</strong> • <code>${this.escapeHtml(this.projectedStagiaire.filename || 'index.html')}</code>`;
+        } else {
+            activeTitle.innerHTML = `Consigne formateur • <code>index.html</code>`;
+        }
+    }
+
+    const isHost = (this.role === 'formateur');
+    const btnMinimize = document.getElementById('btn-minimize-projection');
+    const btnStopCurrent = document.getElementById('btn-stop-current-projection');
+    const btnStopAll = document.getElementById('btn-stop-projection');
+    const stagNotice = document.getElementById('stagiaire-projector-notice');
+    const btnStagHide = document.getElementById('btn-stagiaire-hide-projection');
+
+    if (btnMinimize) btnMinimize.style.display = isHost ? 'inline-flex' : 'none';
+    if (btnStopCurrent) btnStopCurrent.style.display = (isHost && hasConsigne && hasStagiaire) ? 'inline-flex' : 'none';
+    if (btnStopAll) btnStopAll.style.display = isHost ? 'inline-flex' : 'none';
+    if (stagNotice) stagNotice.style.display = isHost ? 'none' : 'inline-flex';
+    if (btnStagHide) btnStagHide.style.display = isHost ? 'none' : 'inline-flex';
+
+    // Pilules de réouverture dans le dock flottant
+    const btnReopenConsigne = document.getElementById('btn-reopen-consigne');
+    const btnReopenStag = document.getElementById('btn-reopen-stagiaire-proj');
+    const reopenStagLabel = document.getElementById('reopen-stagiaire-proj-label');
+
+    if (btnReopenConsigne) {
+        const showConsignePill = (this.role === 'stagiaire' || this.role === 'formateur') && hasConsigne && (!isOpen || this.localDisplayedSlot !== 'consigne');
+        btnReopenConsigne.style.display = showConsignePill ? 'inline-flex' : 'none';
+    }
+    if (btnReopenStag) {
+        const showStagPill = (this.role === 'stagiaire' || this.role === 'formateur') && hasStagiaire && (!isOpen || this.localDisplayedSlot !== 'stagiaire');
+        btnReopenStag.style.display = showStagPill ? 'inline-flex' : 'none';
+        if (reopenStagLabel && this.projectedStagiaire) {
+            reopenStagLabel.innerText = `Réponse (${this.projectedStagiaire.prenom})`;
+        }
+    }
+};
+
+TrainingApp.prototype.stopProjectionSlot = async function(slotToStop) {
+    const target = slotToStop || this.localDisplayedSlot || this.activeProjectionSlot;
+    if (!target) return;
+
+    if (target === 'consigne') {
+        this.projectedConsigne = null;
+        this.activeProjectedHtml = null;
+    } else if (target === 'stagiaire') {
+        this.projectedStagiaire = null;
+    }
+
+    if (this.projectedStagiaire && this.projectedStagiaire.html) {
+        this.activeProjectionSlot = 'stagiaire';
+    } else if (this.projectedConsigne && this.projectedConsigne.html) {
+        this.activeProjectionSlot = 'consigne';
+    } else {
+        this.activeProjectionSlot = null;
+    }
+
+    if (this.localDisplayedSlot === target) {
+        if (this.activeProjectionSlot) {
+            this.displayProjectedSlot(this.activeProjectionSlot);
+        } else {
+            this.localDisplayedSlot = null;
+            this.closeProjectedHtml();
+        }
+    }
+    this.updateProjectionControlsUI();
+
+    if (this.supabase && this.role === 'formateur' && this.sessionId) {
+        try {
+            const pollId = target === 'stagiaire' ? 'projector_stagiaire_html' : 'projector_consigne_html';
+            await this.supabase.from('votes').delete()
+                .eq('session_id', this.sessionId)
+                .eq('poll_id', pollId)
+                .eq('prenom', '__HOST__');
+            await this.persistSessionState();
+        } catch (e) {
+            console.warn("Erreur arrêt slot projection:", e);
+        }
+    }
+
+    if (this.htmlProjectorChannel) {
+        try {
+            await this.htmlProjectorChannel.send({
+                type: 'broadcast',
+                event: 'stop_slot',
+                payload: { slot: target }
+            });
+        } catch (e) {}
     }
 };
 
 TrainingApp.prototype.stopHtmlProjection = async function() {
     this.closeProjectedHtml();
     this.activeProjectedHtml = null;
+    this.projectedConsigne = null;
+    this.projectedStagiaire = null;
+    this.activeProjectionSlot = null;
+    this.localDisplayedSlot = null;
+    this.projectionHiddenLocally = false;
+    this.updateProjectionControlsUI();
 
-    // 1. Nettoyer en base de données Supabase
     if (this.supabase && this.role === 'formateur' && this.sessionId) {
         try {
             await this.persistSessionState();
-            if (!this.supportsJsonState) {
-                await this.supabase.from('votes').delete()
-                    .eq('session_id', this.sessionId)
-                    .eq('poll_id', 'projector_index_html')
-                    .eq('prenom', '__HOST__');
-            }
-        } catch(e) {
+            await this.supabase.from('votes').delete()
+                .eq('session_id', this.sessionId)
+                .in('poll_id', ['projector_index_html', 'projector_consigne_html', 'projector_stagiaire_html'])
+                .eq('prenom', '__HOST__');
+        } catch (e) {
             console.warn("Erreur réinitialisation session index.html:", e);
         }
     }
 
-    // 2. Diffuser l'arrêt en direct
     if (this.htmlProjectorChannel) {
         try {
             await this.htmlProjectorChannel.send({
                 type: 'broadcast',
-                event: 'stop_project_html'
+                event: 'stop_all_slots'
             });
-        } catch(e) {}
+        } catch (e) {}
+    }
+};
+
+TrainingApp.prototype.syncProjectionSlotsFromState = async function(jsonState) {
+    if (this.role !== 'stagiaire' || !jsonState) return;
+
+    const cMeta = jsonState.projectedConsigneMeta || null;
+    const sMeta = jsonState.projectedStagiaireMeta || null;
+    const activeSlot = jsonState.activeProjectionSlot || null;
+    const seq = Number(jsonState.projectionSeq) || 0;
+
+    if (!cMeta) this.projectedConsigne = null;
+    if (!sMeta) this.projectedStagiaire = null;
+
+    if (seq > this.lastSeenProjectionSeq) {
+        this.lastSeenProjectionSeq = seq;
+        this.projectionHiddenLocally = false;
+        this.localDisplayedSlot = activeSlot;
+    }
+
+    if (!cMeta && !sMeta) {
+        this.localDisplayedSlot = null;
+        this.projectionHiddenLocally = false;
+        this.closeProjectedHtml();
+        this.updateProjectionControlsUI();
+        return;
+    }
+
+    if (this.localDisplayedSlot === 'consigne' && !cMeta) {
+        this.localDisplayedSlot = sMeta ? 'stagiaire' : null;
+    } else if (this.localDisplayedSlot === 'stagiaire' && !sMeta) {
+        this.localDisplayedSlot = cMeta ? 'consigne' : null;
+    } else if (!this.localDisplayedSlot && !this.projectionHiddenLocally) {
+        this.localDisplayedSlot = activeSlot || (sMeta ? 'stagiaire' : 'consigne');
+    }
+
+    const tasks = [];
+    const needConsigne = !!(cMeta && (!this.projectedConsigne || this.projectedConsigne.updatedAt !== cMeta.updatedAt));
+    const needStagiaire = !!(sMeta && (!this.projectedStagiaire || this.projectedStagiaire.updatedAt !== sMeta.updatedAt));
+
+    if (needConsigne && this.supabase) {
+        tasks.push(
+            this.supabase.from('votes')
+                .select('reponse')
+                .eq('session_id', this.sessionId)
+                .eq('poll_id', 'projector_consigne_html')
+                .eq('prenom', '__HOST__')
+                .maybeSingle()
+                .then(({ data: vote }) => {
+                    if (vote && vote.reponse) {
+                        this.projectedConsigne = {
+                            html: vote.reponse,
+                            updatedAt: cMeta.updatedAt,
+                            label: cMeta.label || 'Consigne'
+                        };
+                    }
+                })
+        );
+    }
+
+    if (needStagiaire && this.supabase) {
+        tasks.push(
+            this.supabase.from('votes')
+                .select('reponse')
+                .eq('session_id', this.sessionId)
+                .eq('poll_id', 'projector_stagiaire_html')
+                .eq('prenom', '__HOST__')
+                .maybeSingle()
+                .then(({ data: vote }) => {
+                    if (vote && vote.reponse) {
+                        this.projectedStagiaire = {
+                            html: vote.reponse,
+                            prenom: sMeta.prenom || 'Stagiaire',
+                            filename: sMeta.filename || 'index.html',
+                            submissionId: sMeta.submissionId || null,
+                            updatedAt: sMeta.updatedAt
+                        };
+                    }
+                })
+        );
+    }
+
+    if (tasks.length > 0) {
+        try { await Promise.all(tasks); } catch (e) {}
+    }
+
+    if (!this.projectionHiddenLocally && this.localDisplayedSlot) {
+        this.displayProjectedSlot(this.localDisplayedSlot);
+    } else {
+        this.updateProjectionControlsUI();
     }
 };
 
@@ -1128,20 +1510,42 @@ TrainingApp.prototype.closeProjectedHtml = function() {
 };
 
 TrainingApp.prototype.bindHtmlProjectorEvents = function() {
+    if (this._projectorEventsBound) {
+        const btnFloating = document.getElementById('btn-formateur-project-html');
+        if (btnFloating && this.role === 'formateur') btnFloating.style.display = 'inline-flex';
+        return;
+    }
+    this._projectorEventsBound = true;
+
     const btnCloseModal = document.getElementById('btn-close-projector-modal');
     const btnCancelModal = document.getElementById('btn-cancel-projector');
     const btnLaunch = document.getElementById('btn-launch-projector');
-    const btnStop = document.getElementById('btn-stop-projection');
+    const btnStopAll = document.getElementById('btn-stop-projection');
+    const btnStopCurrent = document.getElementById('btn-stop-current-projection');
+    const btnMinimize = document.getElementById('btn-minimize-projection');
+    const btnStagHide = document.getElementById('btn-stagiaire-hide-projection');
+    const btnTabConsigne = document.getElementById('btn-switch-slot-consigne');
+    const btnTabStagiaire = document.getElementById('btn-switch-slot-stagiaire');
+    const btnReopenConsigne = document.getElementById('btn-reopen-consigne');
+    const btnReopenStag = document.getElementById('btn-reopen-stagiaire-proj');
     const btnFloating = document.getElementById('btn-formateur-project-html');
 
     if (btnCloseModal) btnCloseModal.onclick = () => this.closeHtmlProjectorModal();
     if (btnCancelModal) btnCancelModal.onclick = () => this.closeHtmlProjectorModal();
     if (btnLaunch) btnLaunch.onclick = () => this.startHtmlProjection();
-    if (btnStop) btnStop.onclick = () => this.stopHtmlProjection();
+    if (btnStopAll) btnStopAll.onclick = () => this.stopHtmlProjection();
+    if (btnStopCurrent) btnStopCurrent.onclick = () => this.stopProjectionSlot();
+    if (btnMinimize) btnMinimize.onclick = () => this.hideProjectionLocally();
+    if (btnStagHide) btnStagHide.onclick = () => this.hideProjectionLocally();
+    if (btnTabConsigne) btnTabConsigne.onclick = () => this.switchProjectionSlot('consigne');
+    if (btnTabStagiaire) btnTabStagiaire.onclick = () => this.switchProjectionSlot('stagiaire');
+    if (btnReopenConsigne) btnReopenConsigne.onclick = () => this.switchProjectionSlot('consigne');
+    if (btnReopenStag) btnReopenStag.onclick = () => this.switchProjectionSlot('stagiaire');
+
     if (btnFloating) {
         btnFloating.onclick = () => this.openHtmlProjectorModal();
         if (this.role === 'formateur') {
-            btnFloating.style.display = 'flex';
+            btnFloating.style.display = 'inline-flex';
         }
     }
 };
@@ -1150,33 +1554,86 @@ TrainingApp.prototype.initHtmlProjectorChannel = function() {
     if (!this.supabase || !this.sessionId) return;
 
     if (this.htmlProjectorChannel) {
-        try { this.supabase.removeChannel(this.htmlProjectorChannel); } catch(e) {}
+        try { this.supabase.removeChannel(this.htmlProjectorChannel); } catch (e) {}
     }
 
     try {
         this.htmlProjectorChannel = this.supabase.channel('html-projector-' + this.sessionId)
+            .on('broadcast', { event: 'project_slot' }, (msg) => {
+                const p = msg && msg.payload;
+                if (!p || !p.html || this.role === 'formateur') return;
+
+                if (p.slot === 'stagiaire') {
+                    this.projectedStagiaire = {
+                        html: p.html,
+                        prenom: p.prenom || 'Stagiaire',
+                        filename: p.filename || 'index.html',
+                        submissionId: p.submissionId || null,
+                        updatedAt: p.updatedAt || Date.now()
+                    };
+                } else {
+                    this.projectedConsigne = {
+                        html: p.html,
+                        label: p.label || 'Consigne',
+                        updatedAt: p.updatedAt || Date.now()
+                    };
+                }
+
+                const seq = Number(p.seq) || Date.now();
+                if (seq >= this.lastSeenProjectionSeq) {
+                    this.lastSeenProjectionSeq = seq;
+                    this.projectionHiddenLocally = false;
+                    this.displayProjectedSlot(p.slot === 'stagiaire' ? 'stagiaire' : 'consigne');
+                } else {
+                    this.updateProjectionControlsUI();
+                }
+            })
+            .on('broadcast', { event: 'stop_slot' }, (msg) => {
+                if (this.role === 'formateur') return;
+                const slot = msg && msg.payload && msg.payload.slot;
+                if (slot === 'consigne') this.projectedConsigne = null;
+                if (slot === 'stagiaire') this.projectedStagiaire = null;
+
+                if (this.localDisplayedSlot === slot) {
+                    const fallback = this.projectedStagiaire ? 'stagiaire' : (this.projectedConsigne ? 'consigne' : null);
+                    if (fallback && !this.projectionHiddenLocally) {
+                        this.displayProjectedSlot(fallback);
+                    } else {
+                        this.localDisplayedSlot = fallback;
+                        this.closeProjectedHtml();
+                    }
+                }
+                this.updateProjectionControlsUI();
+            })
+            .on('broadcast', { event: 'stop_all_slots' }, () => {
+                if (this.role === 'formateur') return;
+                this.projectedConsigne = null;
+                this.projectedStagiaire = null;
+                this.localDisplayedSlot = null;
+                this.projectionHiddenLocally = false;
+                this.closeProjectedHtml();
+                this.updateProjectionControlsUI();
+            })
             .on('broadcast', { event: 'project_html' }, (payload) => {
-                if (payload && payload.payload && payload.payload.html) {
-                    this.displayProjectedHtml(payload.payload.html, false);
+                if (payload && payload.payload && payload.payload.html && this.role !== 'formateur') {
+                    this.projectedConsigne = { html: payload.payload.html, updatedAt: Date.now(), label: 'Consigne' };
+                    this.projectionHiddenLocally = false;
+                    this.displayProjectedSlot('consigne');
                 }
             })
             .on('broadcast', { event: 'stop_project_html' }, () => {
-                this.closeProjectedHtml();
-            })
-            .on('broadcast', { event: 'request_current_html' }, () => {
-                if (this.role === 'formateur' && this.activeProjectedHtml) {
-                    this.htmlProjectorChannel.send({
-                        type: 'broadcast',
-                        event: 'project_html',
-                        payload: { html: this.activeProjectedHtml }
-                    });
+                if (this.role !== 'formateur') {
+                    this.projectedConsigne = null;
+                    this.projectedStagiaire = null;
+                    this.closeProjectedHtml();
+                    this.updateProjectionControlsUI();
                 }
             });
 
         this.htmlProjectorChannel.subscribe((status, err) => {
             if (err) console.log("Canal broadcast projector hors-ligne");
         });
-    } catch(e) {
+    } catch (e) {
         console.warn("Erreur souscription html-projector channel:", e);
     }
 };

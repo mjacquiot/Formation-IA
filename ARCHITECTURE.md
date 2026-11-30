@@ -18,6 +18,7 @@ graph TD
     index.html --> app.js
     index.html --> app_slides.js
     index.html --> app_supabase.js
+    index.html --> app_html_drop.js
     index.html --> app_interactivity.js
 ```
 
@@ -25,18 +26,20 @@ graph TD
 
 | Fichier | Rôle | Description |
 | :--- | :--- | :--- |
-| [index.html](./index.html) | Structure | Squelette HTML5 (Sidebar, Visionneuse de slides, Overlays d'authentification, Projecteur HTML sandboxé, Panneau d'interactivité). |
-| [style.css](./style.css) | Style | Feuilles de styles complètes (Thèmes par catégorie, responsive mobile, animations, pillule de ré-entrée stagiaire). |
+| [index.html](./index.html) | Structure | Squelette HTML5 (Sidebar, Visionneuse de slides, Overlays d'authentification, Dock flottant unifié, Modales de dépôt HTML, Projecteur HTML double-slot sandboxé, Panneau d'interactivité). |
+| [style.css](./style.css) | Style | Feuilles de styles complètes (Thèmes par catégorie, responsive mobile, animations, dock flottant, modales de dépôt, pillule de ré-entrée stagiaire). |
 | [content.js](./content.js) | Données (Slides) | Base de cours `THEMES` (**12 thèmes**, **58 diapositives**, **53 types de rendus**), évaluation finale (`eval-stage` à 5 questions) et banque `INTERACTIVE_QUESTIONS` (**10 quiz interactifs** à 4 options A/B/C/D). |
 | [exercises.js](./exercises.js) | Données (Exercices) | Banque de **60 exercices pratiques** (`EXERCISES_DATABASE` : 30 PC / 30 Papier, 35 individuels / 25 groupes) avec énoncés, corrigés et buts pédagogiques. |
 | [slide_renderer.js](./slide_renderer.js) | Rendu UI | Moteur de génération HTML dynamique (`getSlideHTML()`) selon `slide.type`. |
 | [qrcode_local.js](./qrcode_local.js) | QR Code Local | Générateur de QR Code 100 % autonome en JavaScript pur (SVG local, zéro appel réseau externe). |
 | [app.js](./app.js) | Noyau Applicatif | Cycle de vie de la classe `TrainingApp`, routage des diapositives, navigation clavier protégée pendant la saisie, barre latérale et progression. |
 | [app_slides.js](./app_slides.js) | Outils Diapos | Évènements et simulateurs des diapositives (Tokenisation, Mot suivant Softmax, Crash-test Fenêtre de Contexte, Grands défis IA, Anonymiseur, Calculateur VRAM & Singularité, Calculateur TCO SecNumCloud, Matrice Modèles, Filtres catalogue). |
-| [app_supabase.js](./app_supabase.js) | Synchro Base | Client Supabase, détection des rôles, état atomique `sessions.state` (JSONB avec repli legacy automatique), heartbeats de présence et projecteur `index.html`. |
+| [app_supabase.js](./app_supabase.js) | Synchro Base | Client Supabase, détection des rôles, état atomique `sessions.state` (JSONB avec repli legacy automatique), heartbeats de présence et projecteur double-slot (`Consigne` / `Réponse`). |
+| [app_html_drop.js](./app_html_drop.js) | Dépôts HTML | Dépôt privé `index.html` des stagiaires (fichier, glisser-déposer, coller du code via RPC `submit_html_file`), contrôle ON/OFF multi-cycles, temps réel, téléchargement individuel / ZIP et purge automatique entre sessions. |
 | [app_interactivity.js](./app_interactivity.js) | Drawer d'Interaction | Pilotage formateur et participation stagiaire (Quiz, Tests Généraux, Tests Libres / Sondages Express, Ateliers, Zoom Grand Écran, bouton de ré-entrée stagiaire). |
-| [supabase_setup.sql](./supabase_setup.sql) | Schéma BDD | Script complet d'installation des tables `sessions`, `presences`, `votes`, Realtime et politiques RLS durcies. |
+| [supabase_setup.sql](./supabase_setup.sql) | Schéma BDD | Script complet d'installation des tables `sessions`, `presences`, `votes`, `html_submissions`, RPC `submit_html_file`, Realtime et politiques RLS durcies. |
 | [supabase_migration_v2_9.sql](./supabase_migration_v2_9.sql) | Migration BDD | Migration SQL non-destructive ajoutant `sessions.state` (`jsonb`) et durcissant les politiques RLS sur une base existante. |
+| [supabase_migration_v2_10.sql](./supabase_migration_v2_10.sql) | Migration BDD v2.10 | Migration SQL non-destructive ajoutant la table confidentielle `html_submissions`, le Realtime et la RPC sécurisée `submit_html_file`. |
 
 ---
 

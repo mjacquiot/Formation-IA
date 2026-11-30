@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261123-2145">
+    <link rel="stylesheet" href="style.css?v=20261130-2225">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤖</text></svg>">
 </head>
 <body>
@@ -41,7 +41,7 @@
             </nav>
             
             <div class="sidebar-footer">
-                <p id="sidebar-version-label">v2026.11.23 • 21h45</p>
+                <p id="sidebar-version-label">v2026.11.30 • 22h25</p>
             </div>
         </aside>
 
@@ -92,7 +92,7 @@
                 </div>
 
                 <div class="home-version-bar">
-                    <span class="home-version-badge" id="home-version-badge">🕒 v2026.11.23 • 21h45</span>
+                    <span class="home-version-badge" id="home-version-badge">🕒 v2026.11.30 • 22h25</span>
                 </div>
             </section>
 
@@ -146,19 +146,32 @@
         </div>
     </div>
 
-    <!-- Panneau de Contrôle & de Vote Interactif Flottant -->
-    <button id="btn-floating-poll" class="btn-floating-poll" style="display: none;" title="Ouvrir le panneau interactif">📊</button>
-    <!-- Bouton Flottant Formateur : Projeter index.html -->
-    <button id="btn-formateur-project-html" class="btn-formateur-project-html" style="display: none;" title="Projeter un fichier index.html">
-        <span class="icon">💻</span> <span>index.html</span>
-    </button>
+    <!-- Dock Flottant Unifié (Consigne, Dépôts HTML, Sondage / Ré-entrée) -->
+    <div id="floating-actions-dock" class="floating-actions-dock">
+        <button id="btn-reopen-consigne" class="btn-dock-pill btn-reopen-projection btn-reopen-consigne" style="display: none;" title="Réouvrir la consigne projetée">
+            📋 <span>Consigne</span>
+        </button>
+        <button id="btn-reopen-stagiaire-proj" class="btn-dock-pill btn-reopen-projection btn-reopen-stagiaire" style="display: none;" title="Réouvrir la réponse stagiaire projetée">
+            👤 <span id="reopen-stagiaire-proj-label">Réponse</span>
+        </button>
+        <button id="btn-html-drop" class="btn-dock-pill btn-html-drop" style="display: none;" title="Dépôts index.html">
+            <span id="html-drop-status-dot" class="html-drop-status-dot"></span>
+            <span id="html-drop-icon">📥</span>
+            <span id="html-drop-label">Dépôts HTML</span>
+            <span id="html-drop-count-badge" class="html-drop-count-badge" style="display: none;">0</span>
+        </button>
+        <button id="btn-formateur-project-html" class="btn-formateur-project-html" style="display: none;" title="Projeter un fichier index.html (Consigne)">
+            <span class="icon">💻</span> <span>Consigne HTML</span>
+        </button>
+        <button id="btn-floating-poll" class="btn-floating-poll" style="display: none;" title="Ouvrir le panneau interactif">📊</button>
+    </div>
 
     <!-- Modal Éditeur Formateur pour index.html -->
     <div id="html-projector-modal" class="auth-overlay" style="display: none;">
         <div class="auth-card html-projector-card">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
                 <h3 style="margin: 0; font-size: 1.25rem; display: flex; align-items: center; gap: 0.5rem; color: #f8fafc;">
-                    💻 Projeter un fichier HTML (index.html)
+                    💻 Projeter un fichier HTML (Consigne)
                 </h3>
                 <button id="btn-close-projector-modal" class="btn-close-panel" style="position: static; font-size: 1.2rem;">✕</button>
             </div>
@@ -175,20 +188,111 @@
         </div>
     </div>
 
+    <!-- Modal Dépôt Stagiaire index.html -->
+    <div id="html-drop-stagiaire-modal" class="auth-overlay html-drop-overlay" style="display: none;">
+        <div class="auth-card html-drop-card">
+            <div class="html-drop-modal-header">
+                <div>
+                    <h3>📤 Déposer mon fichier index.html</h3>
+                    <p class="html-drop-modal-sub">Stagiaire : <strong id="stagiaire-drop-prenom"></strong> • Dépôt confidentiel (seul le formateur le reçoit)</p>
+                </div>
+                <button id="btn-close-stagiaire-drop" class="btn-close-panel" style="position: static; font-size: 1.2rem;">✕</button>
+            </div>
+
+            <div id="stagiaire-drop-status" class="html-drop-status-banner" style="display: none;"></div>
+
+            <div class="html-drop-mode-tabs">
+                <button type="button" id="btn-drop-mode-file" class="html-drop-tab active">📁 Importer / Glisser un fichier</button>
+                <button type="button" id="btn-drop-mode-paste" class="html-drop-tab">📋 Coller du code HTML</button>
+            </div>
+
+            <div id="stagiaire-file-pane">
+                <div id="stagiaire-drop-zone" class="html-drop-zone">
+                    <div class="drop-zone-icon">📄</div>
+                    <div class="drop-zone-title">Glissez-déposez votre fichier <code>index.html</code> ici</div>
+                    <div class="drop-zone-sub">Formats acceptés : <code>.html</code>, <code>.htm</code> • Taille max : 2 Mo</div>
+                    <button type="button" id="btn-browse-html-file" class="btn btn-secondary btn-sm">📂 Choisir un fichier sur mon ordinateur</button>
+                    <input type="file" id="stagiaire-file-input" accept=".html,.htm,text/html" style="display: none;">
+                </div>
+                <div id="stagiaire-selected-file-info" class="html-selected-file-info" style="display: none;"></div>
+            </div>
+
+            <div id="stagiaire-paste-wrapper" style="display: none;">
+                <div class="html-editor-wrapper" style="margin-bottom: 0.4rem;">
+                    <textarea id="stagiaire-html-paste-input" class="html-paste-textarea" placeholder="<!DOCTYPE html>&#10;<html>&#10;...collez ici tout votre code index.html...&#10;</html>" spellcheck="false"></textarea>
+                </div>
+                <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: #94a3b8;">
+                    <span>Sera enregistré sous <code>index.html</code></span>
+                    <span id="stagiaire-paste-size">0 o / 2 Mo</span>
+                </div>
+            </div>
+
+            <div id="stagiaire-drop-feedback" class="html-drop-feedback"></div>
+
+            <div class="html-drop-modal-footer">
+                <button type="button" id="btn-cancel-stagiaire-drop" class="btn btn-secondary">Annuler</button>
+                <button type="button" id="btn-submit-stagiaire-html" class="btn btn-primary" style="background: linear-gradient(135deg, #0284c7, #2563eb); border: none; font-weight: 700;">🚀 Envoyer mon fichier</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Formateur : Gestion & Téléchargement des Dépôts HTML -->
+    <div id="html-drop-formateur-modal" class="auth-overlay html-drop-overlay" style="display: none;">
+        <div class="auth-card html-drop-card html-drop-card-wide">
+            <div class="html-drop-modal-header">
+                <div>
+                    <h3>📥 Dépôts index.html des stagiaires</h3>
+                    <p id="formateur-drop-round-label" class="html-drop-modal-sub">Session</p>
+                </div>
+                <button id="btn-close-formateur-drop" class="btn-close-panel" style="position: static; font-size: 1.2rem;">✕</button>
+            </div>
+
+            <div class="html-drop-control-bar">
+                <span id="formateur-drop-state-badge" class="html-drop-state-badge closed">🔒 Dépôt FERMÉ</span>
+                <button type="button" id="btn-toggle-html-drop" class="btn btn-primary">🟢 Autoriser le dépôt</button>
+            </div>
+
+            <div class="html-drop-toolbar">
+                <span id="formateur-drop-list-count" class="html-drop-list-count">0 fichier reçu</span>
+                <div class="html-drop-toolbar-actions">
+                    <button type="button" id="btn-refresh-html-drops" class="btn btn-secondary btn-sm">🔄 Actualiser</button>
+                    <button type="button" id="btn-download-all-html" class="btn btn-primary btn-sm" disabled>⬇️ Tout télécharger (.zip)</button>
+                </div>
+            </div>
+
+            <div id="formateur-html-submissions-list" class="html-submissions-list">
+                <!-- Injecté dynamiquement par JS -->
+            </div>
+        </div>
+    </div>
+
     <!-- Visionneuse Plein Écran de Projection (Formateur & Stagiaires) -->
     <div id="html-projector-fullscreen-overlay" class="html-projector-fullscreen" style="display: none;">
         <div class="html-projector-topbar">
             <div class="projector-topbar-left">
                 <span class="projector-live-badge">🔴 PROJECTION EN DIRECT</span>
-                <span class="projector-title">Rendu de <code>index.html</code></span>
+                <div id="projector-slot-tabs" class="projector-slot-tabs" style="display: none;">
+                    <button type="button" id="btn-switch-slot-consigne" class="projector-slot-tab" style="display: none;">📋 Consigne</button>
+                    <button type="button" id="btn-switch-slot-stagiaire" class="projector-slot-tab" style="display: none;">👤 Réponse</button>
+                </div>
+                <span id="projector-active-title" class="projector-title">Rendu de <code>index.html</code></span>
             </div>
             <div class="projector-topbar-right">
+                <button id="btn-minimize-projection" class="btn btn-secondary btn-stop-projection" style="display: none;" title="Masquer cette fenêtre chez vous sans couper la diffusion">
+                    👁️ Masquer chez moi
+                </button>
+                <button id="btn-stop-current-projection" class="btn btn-danger btn-stop-projection" style="display: none;">
+                    ✕ Arrêter cette vue
+                </button>
                 <button id="btn-stop-projection" class="btn btn-danger btn-stop-projection" style="display: none;">
-                    ✕ Arrêter la projection pour tous
+                    ⏹️ Tout arrêter
                 </button>
                 <span id="stagiaire-projector-notice" class="stagiaire-projector-notice" style="display: none;">
                     👁️ Vue Stagiaire synchronisée
                 </span>
+                <button id="btn-stagiaire-hide-projection" class="btn btn-secondary btn-stop-projection" style="display: none;" title="Masquer pour consulter l'autre vue ou revenir à la diapo">
+                    ✕ Masquer
+                </button>
             </div>
         </div>
         <div class="html-projector-content">
@@ -235,14 +339,15 @@
 
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="content.js?v=20261123-2145"></script>
-    <script src="exercises.js?v=20261123-2145"></script>
-    <script src="slide_renderer.js?v=20261123-2145"></script>
-    <script src="qrcode_local.js?v=20261123-2145"></script>
-    <script src="app.js?v=20261123-2145"></script>
-    <script src="app_slides.js?v=20261123-2145"></script>
-    <script src="app_supabase.js?v=20261123-2145"></script>
-    <script src="app_interactivity.js?v=20261123-2145"></script>
+    <script src="content.js?v=20261130-2225"></script>
+    <script src="exercises.js?v=20261130-2225"></script>
+    <script src="slide_renderer.js?v=20261130-2225"></script>
+    <script src="qrcode_local.js?v=20261130-2225"></script>
+    <script src="app.js?v=20261130-2225"></script>
+    <script src="app_slides.js?v=20261130-2225"></script>
+    <script src="app_supabase.js?v=20261130-2225"></script>
+    <script src="app_html_drop.js?v=20261130-2225"></script>
+    <script src="app_interactivity.js?v=20261130-2225"></script>
 </body>
 </html>
 

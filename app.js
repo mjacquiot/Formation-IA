@@ -21,6 +21,17 @@ class TrainingApp {
         this.sessionState = { show_results: false };
         this.revealState = 'hidden';
         this.supportsJsonState = true;
+        this.htmlDropOpen = false;
+        this.htmlDropRound = 0;
+        this.htmlSubmissions = [];
+        this.htmlSubmissionsSubscription = null;
+        this.projectedConsigne = null;
+        this.projectedStagiaire = null;
+        this.activeProjectionSlot = null;
+        this.localDisplayedSlot = null;
+        this.projectionSeq = 0;
+        this.lastSeenProjectionSeq = 0;
+        this.projectionHiddenLocally = false;
 
         this.detectRole();
         this.initSupabase();
@@ -83,6 +94,23 @@ class TrainingApp {
 
         // Keyboard navigation
         window.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                const stagiaireDropModal = document.getElementById('html-drop-stagiaire-modal');
+                if (stagiaireDropModal && stagiaireDropModal.style.display === 'flex') {
+                    if (typeof this.closeStagiaireDropModal === 'function') {
+                        this.closeStagiaireDropModal();
+                    }
+                    return;
+                }
+                const formateurDropModal = document.getElementById('html-drop-formateur-modal');
+                if (formateurDropModal && formateurDropModal.style.display === 'flex') {
+                    if (typeof this.closeFormateurDropModal === 'function') {
+                        this.closeFormateurDropModal();
+                    }
+                    return;
+                }
+            }
+
             if (this.role === 'stagiaire') return;
 
             const activeEl = document.activeElement;
