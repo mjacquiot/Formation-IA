@@ -1077,22 +1077,115 @@ TrainingApp.prototype.closeFormateurSession = async function() {
 // PROJECTION INTERACTIVE DOUBLE-SLOT INDEX.HTML (CONSIGNE & RÉPONSE STAGIAIRE)
 // ==========================================
 
+TrainingApp.prototype.setProjectorInputMode = function(mode) {
+    this._projectorInputMode = mode === 'paste' ? 'paste' : 'file';
+    const btnFile = document.getElementById('btn-proj-mode-file');
+    const btnPaste = document.getElementById('btn-proj-mode-paste');
+    const filePane = document.getElementById('projector-file-pane');
+    const pastePane = document.getElementById('projector-paste-pane');
+
+    if (btnFile) btnFile.classList.toggle('active', this._projectorInputMode === 'file');
+    if (btnPaste) btnPaste.classList.toggle('active', this._projectorInputMode === 'paste');
+    if (filePane) filePane.style.display = this._projectorInputMode === 'file' ? 'block' : 'none';
+    if (pastePane) pastePane.style.display = this._projectorInputMode === 'paste' ? 'block' : 'none';
+
+    if (this._projectorInputMode === 'paste') {
+        const input = document.getElementById('html-projector-code-input');
+        if (input) setTimeout(() => input.focus(), 50);
+    }
+};
+
+TrainingApp.prototype.handleProjectorFileSelected = function(file) {
+    const infoEl = document.getElementById('projector-selected-file-info');
+    const feedbackEl = document.getElementById('projector-modal-feedback');
+    if (feedbackEl) {
+        feedbackEl.innerText = '';
+        feedbackEl.className = 'html-drop-feedback';
+    }
+
+    const name = String(file.name || 'index.html');
+    const isHtmlExt = /\.html?$/i.test(name);
+    const isHtmlMime = !file.type || file.type === 'text/html';
+    if (!isHtmlExt && !isHtmlMime) {
+        this._pendingConsigneFile = null;
+        if (infoEl) infoEl.style.display = 'none';
+        if (feedbackEl) {
+            feedbackEl.innerText = '❌ Seuls les fichiers .html ou .htm sont acceptés.';
+            feedbackEl.classList.add('error');
+        }
+        return;
+    }
+
+    const maxBytes = 2 * 1024 * 1024;
+    if (file.size > maxBytes) {
+        this._pendingConsigneFile = null;
+        if (infoEl) infoEl.style.display = 'none';
+        if (feedbackEl) {
+            feedbackEl.innerText = `❌ Fichier trop volumineux (limite : 2 Mo).`;
+            feedbackEl.classList.add('error');
+        }
+        return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+        const content = String(reader.result || '');
+        const byteLen = new TextEncoder().encode(content).length;
+        if (!content.trim()) {
+            this._pendingConsigneFile = null;
+            if (infoEl) infoEl.style.display = 'none';
+            if (feedbackEl) {
+                feedbackEl.innerText = '❌ Le fichier sélectionné est vide.';
+                feedbackEl.classList.add('error');
+            }
+            return;
+        }
+        if (byteLen > maxBytes) {
+            this._pendingConsigneFile = null;
+            if (infoEl) infoEl.style.display = 'none';
+            if (feedbackEl) {
+                feedbackEl.innerText = `❌ Contenu trop volumineux (limite : 2 Mo).`;
+                feedbackEl.classList.add('error');
+            }
+            return;
+        }
+        this._pendingConsigneFile = { filename: name, html: content, sizeBytes: byteLen };
+        const input = document.getElementById('html-projector-code-input');
+        if (input) input.value = content;
+        if (infoEl) {
+            const sizeText = typeof this.formatBytes === 'function' ? this.formatBytes(byteLen) : `${Math.round(byteLen / 1024)} Ko`;
+            infoEl.style.display = 'flex';
+            infoEl.innerHTML = `<span>📄 <strong>${this.escapeHtml(name)}</strong> prêt à projeter</span><span>${sizeText}</span>`;
+        }
+    };
+    reader.onerror = () => {
+        if (feedbackEl) {
+            feedbackEl.innerText = '❌ Impossible de lire ce fichier.';
+            feedbackEl.classList.add('error');
+        }
+    };
+    reader.readAsText(file, 'UTF-8');
+};
+
 TrainingApp.prototype.openHtmlProjectorModal = function() {
     const modal = document.getElementById('html-projector-modal');
     if (modal) {
         modal.style.display = 'flex';
-        const input = document.getElementById('html-projector-code-input');
-        if (input) {
-            if (!input.value) {
-                const saved = localStorage.getItem('saved_formateur_projected_html');
-                if (saved) {
-                    input.value = saved;
-                } else if (this.projectedConsigne && this.projectedConsigne.html) {
-                    input.value = this.projectedConsigne.html;
-                }
-            }
-            setTimeout(() => input.focus(), 100);
+        const feedbackEl = document.getElementById('projector-modal-feedback');
+        if (feedbackEl) {
+            feedbackEl.innerText = '';
+            feedbackEl.className = 'html-drop-feedback';
         }
+        const input = document.getElementById('html-projector-code-input');
+        if (input && !input.value) {
+            const saved = localStorage.getItem('saved_formateur_projected_html');
+            if (saved) {
+                input.value = saved;
+            } else if (this.projectedConsigne && this.projectedConsigne.html) {
+                input.value = this.projectedConsigne.html;
+            }
+        }
+        this.setProjectorInputMode(this._projectorInputMode || 'file');
     }
 };
 
@@ -1105,15 +1198,31 @@ TrainingApp.prototype.closeHtmlProjectorModal = function() {
 
 TrainingApp.prototype.startHtmlProjection = async function(customCode) {
     const input = document.getElementById('html-projector-code-input');
-    const code = (typeof customCode === 'string' ? customCode : (input ? input.value : '')).trim();
+    const feedbackEl = document.getElementById('projector-modal-feedback');
+    let code = '';
+    let label = 'index.html';
+
+    if (typeof customCode === 'string') {
+        code = customCode.trim();
+    } else if (this._projectorInputMode === 'file' && this._pendingConsigneFile && this._pendingConsigneFile.html) {
+        code = this._pendingConsigneFile.html.trim();
+        label = this._pendingConsigneFile.filename || 'index.html';
+    } else {
+        code = (input ? input.value : '').trim();
+    }
 
     if (!code) {
-        alert("Veuillez coller ou saisir du code HTML avant de lancer la projection.");
+        if (feedbackEl) {
+            feedbackEl.innerText = '❌ Sélectionnez un fichier .html ou collez du code HTML avant de projeter.';
+            feedbackEl.className = 'html-drop-feedback error';
+        } else {
+            alert("Veuillez sélectionner un fichier .html ou coller du code HTML avant de lancer la projection.");
+        }
         return;
     }
 
     const now = Date.now();
-    this.projectedConsigne = { html: code, updatedAt: now, label: 'Consigne' };
+    this.projectedConsigne = { html: code, updatedAt: now, label: label };
     this.activeProjectedHtml = code;
     this.projectionSeq = now;
     this.lastSeenProjectionSeq = now;
@@ -1154,7 +1263,7 @@ TrainingApp.prototype.startHtmlProjection = async function(customCode) {
                 payload: {
                     slot: 'consigne',
                     html: code,
-                    label: 'Consigne',
+                    label: label,
                     updatedAt: now,
                     seq: now
                 }
@@ -1292,7 +1401,10 @@ TrainingApp.prototype.updateProjectionControlsUI = function() {
         if (this.localDisplayedSlot === 'stagiaire' && this.projectedStagiaire) {
             activeTitle.innerHTML = `Réponse de <strong>${this.escapeHtml(this.projectedStagiaire.prenom)}</strong> • <code>${this.escapeHtml(this.projectedStagiaire.filename || 'index.html')}</code>`;
         } else {
-            activeTitle.innerHTML = `Consigne formateur • <code>index.html</code>`;
+            const cLabel = (this.projectedConsigne && this.projectedConsigne.label && this.projectedConsigne.label !== 'Consigne')
+                ? this.projectedConsigne.label
+                : 'index.html';
+            activeTitle.innerHTML = `Consigne formateur • <code>${this.escapeHtml(cLabel)}</code>`;
         }
     }
 
@@ -1520,6 +1632,11 @@ TrainingApp.prototype.bindHtmlProjectorEvents = function() {
     const btnCloseModal = document.getElementById('btn-close-projector-modal');
     const btnCancelModal = document.getElementById('btn-cancel-projector');
     const btnLaunch = document.getElementById('btn-launch-projector');
+    const btnModeFile = document.getElementById('btn-proj-mode-file');
+    const btnModePaste = document.getElementById('btn-proj-mode-paste');
+    const dropZone = document.getElementById('projector-drop-zone');
+    const btnBrowseFile = document.getElementById('btn-browse-projector-file');
+    const fileInput = document.getElementById('projector-file-input');
     const btnStopAll = document.getElementById('btn-stop-projection');
     const btnStopCurrent = document.getElementById('btn-stop-current-projection');
     const btnMinimize = document.getElementById('btn-minimize-projection');
@@ -1533,6 +1650,42 @@ TrainingApp.prototype.bindHtmlProjectorEvents = function() {
     if (btnCloseModal) btnCloseModal.onclick = () => this.closeHtmlProjectorModal();
     if (btnCancelModal) btnCancelModal.onclick = () => this.closeHtmlProjectorModal();
     if (btnLaunch) btnLaunch.onclick = () => this.startHtmlProjection();
+    if (btnModeFile) btnModeFile.onclick = () => this.setProjectorInputMode('file');
+    if (btnModePaste) btnModePaste.onclick = () => this.setProjectorInputMode('paste');
+
+    if (btnBrowseFile && fileInput) {
+        btnBrowseFile.onclick = (e) => {
+            e.stopPropagation();
+            fileInput.click();
+        };
+    }
+    if (dropZone && fileInput) {
+        dropZone.onclick = () => fileInput.click();
+        dropZone.ondragover = (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        };
+        dropZone.ondragleave = () => {
+            dropZone.classList.remove('dragover');
+        };
+        dropZone.ondrop = (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            const files = e.dataTransfer && e.dataTransfer.files;
+            if (files && files.length > 0) {
+                this.handleProjectorFileSelected(files[0]);
+            }
+        };
+    }
+    if (fileInput) {
+        fileInput.onchange = (e) => {
+            const files = e.target && e.target.files;
+            if (files && files.length > 0) {
+                this.handleProjectorFileSelected(files[0]);
+            }
+        };
+    }
+
     if (btnStopAll) btnStopAll.onclick = () => this.stopHtmlProjection();
     if (btnStopCurrent) btnStopCurrent.onclick = () => this.stopProjectionSlot();
     if (btnMinimize) btnMinimize.onclick = () => this.hideProjectionLocally();

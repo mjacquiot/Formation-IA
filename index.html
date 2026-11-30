@@ -12,7 +12,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=20261130-2228">
+    <link rel="stylesheet" href="style.css?v=20261130-2235">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤖</text></svg>">
 </head>
 <body>
@@ -41,7 +41,7 @@
             </nav>
             
             <div class="sidebar-footer">
-                <p id="sidebar-version-label">v2026.11.30 • 22h28</p>
+                <p id="sidebar-version-label">v2026.11.30 • 22h35</p>
             </div>
         </aside>
 
@@ -93,7 +93,7 @@
 
                 <div class="home-version-bar">
                     <a href="https://lecontrole.fr/?role=stagiaire" class="home-stagiaire-join-link" id="home-stagiaire-join-link">🎓 Accès stagiaire : <span>https://lecontrole.fr/?role=stagiaire</span></a>
-                    <span class="home-version-badge" id="home-version-badge">🕒 v2026.11.30 • 22h28</span>
+                    <span class="home-version-badge" id="home-version-badge">🕒 v2026.11.30 • 22h35</span>
                 </div>
             </section>
 
@@ -176,12 +176,34 @@
                 </h3>
                 <button id="btn-close-projector-modal" class="btn-close-panel" style="position: static; font-size: 1.2rem;">✕</button>
             </div>
-            <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem; line-height: 1.5;">
-                Collez le code complet de votre fichier <code>index.html</code> (HTML, CSS, JS inclus). Il sera immédiatement exécuté et projeté en plein écran sur votre écran et sur celui de tous les stagiaires connectés.
+            <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.9rem; line-height: 1.5;">
+                Déposez directement votre fichier <code>.html</code> ou collez son code. Il sera immédiatement exécuté et projeté en plein écran chez vous et chez tous les stagiaires connectés.
             </p>
-            <div class="html-editor-wrapper">
-                <textarea id="html-projector-code-input" placeholder="<!DOCTYPE html>&#10;<html>&#10;<head>&#10;  <meta charset='utf-8'>&#10;  <title>Application</title>&#10;  <style>&#10;    body { font-family: sans-serif; padding: 2rem; background: #f8fafc; }&#10;  </style>&#10;</head>&#10;<body>&#10;  <h1>Mon Application Locale</h1>&#10;  <p>Tapez ou collez votre code ici...</p>&#10;</body>&#10;</html>" spellcheck="false"></textarea>
+
+            <div class="html-drop-mode-tabs">
+                <button type="button" id="btn-proj-mode-file" class="html-drop-tab active">📁 Importer / Glisser un fichier</button>
+                <button type="button" id="btn-proj-mode-paste" class="html-drop-tab">📋 Coller du code HTML</button>
             </div>
+
+            <div id="projector-file-pane">
+                <div id="projector-drop-zone" class="html-drop-zone">
+                    <div class="drop-zone-icon">📄</div>
+                    <div class="drop-zone-title">Glissez-déposez votre fichier <code>.html</code> ici</div>
+                    <div class="drop-zone-sub">Formats acceptés : <code>.html</code>, <code>.htm</code> • Taille max : 2 Mo</div>
+                    <button type="button" id="btn-browse-projector-file" class="btn btn-secondary btn-sm">📂 Choisir un fichier sur mon ordinateur</button>
+                    <input type="file" id="projector-file-input" accept=".html,.htm,text/html" style="display: none;">
+                </div>
+                <div id="projector-selected-file-info" class="html-selected-file-info" style="display: none;"></div>
+            </div>
+
+            <div id="projector-paste-pane" style="display: none;">
+                <div class="html-editor-wrapper">
+                    <textarea id="html-projector-code-input" placeholder="<!DOCTYPE html>&#10;<html>&#10;<head>&#10;  <meta charset='utf-8'>&#10;  <title>Application</title>&#10;  <style>&#10;    body { font-family: sans-serif; padding: 2rem; background: #f8fafc; }&#10;  </style>&#10;</head>&#10;<body>&#10;  <h1>Mon Application Locale</h1>&#10;  <p>Tapez ou collez votre code ici...</p>&#10;</body>&#10;</html>" spellcheck="false"></textarea>
+                </div>
+            </div>
+
+            <div id="projector-modal-feedback" class="html-drop-feedback"></div>
+
             <div style="display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1rem;">
                 <button id="btn-cancel-projector" class="btn btn-secondary">Annuler</button>
                 <button id="btn-launch-projector" class="btn btn-primary" style="background: linear-gradient(135deg, #059669, #10b981); border:none; font-weight:700;">🚀 Lancer la projection plein écran</button>
@@ -340,15 +362,15 @@
 
     <!-- Scripts -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-    <script src="content.js?v=20261130-2228"></script>
-    <script src="exercises.js?v=20261130-2228"></script>
-    <script src="slide_renderer.js?v=20261130-2228"></script>
-    <script src="qrcode_local.js?v=20261130-2228"></script>
-    <script src="app.js?v=20261130-2228"></script>
-    <script src="app_slides.js?v=20261130-2228"></script>
-    <script src="app_supabase.js?v=20261130-2228"></script>
-    <script src="app_html_drop.js?v=20261130-2228"></script>
-    <script src="app_interactivity.js?v=20261130-2228"></script>
+    <script src="content.js?v=20261130-2235"></script>
+    <script src="exercises.js?v=20261130-2235"></script>
+    <script src="slide_renderer.js?v=20261130-2235"></script>
+    <script src="qrcode_local.js?v=20261130-2235"></script>
+    <script src="app.js?v=20261130-2235"></script>
+    <script src="app_slides.js?v=20261130-2235"></script>
+    <script src="app_supabase.js?v=20261130-2235"></script>
+    <script src="app_html_drop.js?v=20261130-2235"></script>
+    <script src="app_interactivity.js?v=20261130-2235"></script>
 </body>
 </html>
 
