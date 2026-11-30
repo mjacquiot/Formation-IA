@@ -1241,12 +1241,15 @@ TrainingApp.prototype.startHtmlProjection = async function(customCode) {
     // 2. Persister le HTML sous votes(__HOST__) + métadonnées dans sessions.state
     if (this.supabase && this.role === 'formateur' && this.sessionId) {
         try {
-            await this.supabase.from('votes').upsert({
+            const { error: upsertErr } = await this.supabase.from('votes').upsert({
                 session_id: this.sessionId,
                 poll_id: 'projector_consigne_html',
                 prenom: '__HOST__',
                 reponse: code
             }, { onConflict: 'session_id,poll_id,prenom' });
+            if (upsertErr) {
+                console.warn("Erreur sauvegarde votes(projector_consigne_html):", upsertErr.message || upsertErr);
+            }
 
             await this.persistSessionState();
         } catch (e) {
@@ -1301,12 +1304,15 @@ TrainingApp.prototype.projectStagiaireHtml = async function(submission) {
     // 2. Persister sous votes(__HOST__) + métadonnées dans sessions.state
     if (this.supabase && this.role === 'formateur' && this.sessionId) {
         try {
-            await this.supabase.from('votes').upsert({
+            const { error: upsertErr } = await this.supabase.from('votes').upsert({
                 session_id: this.sessionId,
                 poll_id: 'projector_stagiaire_html',
                 prenom: '__HOST__',
                 reponse: submission.html_content
             }, { onConflict: 'session_id,poll_id,prenom' });
+            if (upsertErr) {
+                console.warn("Erreur sauvegarde votes(projector_stagiaire_html):", upsertErr.message || upsertErr);
+            }
 
             await this.persistSessionState();
         } catch (e) {
@@ -1345,11 +1351,26 @@ TrainingApp.prototype.displayProjectedSlot = function(slot) {
     this.projectionHiddenLocally = false;
 
     const overlay = document.getElementById('html-projector-fullscreen-overlay');
-    const iframe = document.getElementById('html-projector-iframe');
-    if (!overlay || !iframe) return;
+    const contentWrap = overlay ? overlay.querySelector('.html-projector-content') : null;
+    if (!overlay || !contentWrap) return;
+
+    const renderKey = `${targetSlot}:${data.updatedAt || 0}:${data.html.length}`;
+    if (overlay.style.display === 'flex' && this._renderedProjectionKey === renderKey) {
+        this.updateProjectionControlsUI();
+        return;
+    }
 
     overlay.style.display = 'flex';
-    iframe.srcdoc = data.html;
+
+    // Monter une iframe neuve pour éviter tout double rechargement ou état figé de srcdoc
+    const newIframe = document.createElement('iframe');
+    newIframe.id = 'html-projector-iframe';
+    newIframe.setAttribute('sandbox', 'allow-scripts allow-modals allow-forms');
+    newIframe.setAttribute('title', 'Projection index.html');
+    contentWrap.innerHTML = '';
+    contentWrap.appendChild(newIframe);
+    newIframe.srcdoc = data.html;
+    this._renderedProjectionKey = renderKey;
 
     this.updateProjectionControlsUI();
 };
@@ -1607,7 +1628,8 @@ TrainingApp.prototype.syncProjectionSlotsFromState = async function(jsonState) {
         try { await Promise.all(tasks); } catch (e) {}
     }
 
-    if (!this.projectionHiddenLocally && this.localDisplayedSlot) {
+    const slotObj = this.localDisplayedSlot === 'stagiaire' ? this.projectedStagiaire : this.projectedConsigne;
+    if (!this.projectionHiddenLocally && this.localDisplayedSlot && slotObj && slotObj.html) {
         this.displayProjectedSlot(this.localDisplayedSlot);
     } else {
         this.updateProjectionControlsUI();
@@ -1615,10 +1637,11 @@ TrainingApp.prototype.syncProjectionSlotsFromState = async function(jsonState) {
 };
 
 TrainingApp.prototype.closeProjectedHtml = function() {
+    this._renderedProjectionKey = null;
     const overlay = document.getElementById('html-projector-fullscreen-overlay');
     const iframe = document.getElementById('html-projector-iframe');
     if (overlay) overlay.style.display = 'none';
-    if (iframe) iframe.srcdoc = '';
+    if (iframe) iframe.removeAttribute('srcdoc');
 };
 
 TrainingApp.prototype.bindHtmlProjectorEvents = function() {
